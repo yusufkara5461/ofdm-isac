@@ -10,3 +10,8 @@
 matlab/rx_input_fxp.txt
 matlab/x_ref_fxp.txt
 matlab/rd_golden_fxp.txt
+vivado/fft_test/build_w*/
+vivado/fft_test/vectors/output_w*.txt
+vivado/fft_test/vectors/metrics_w*.csv
+vivado/fft_test/vectors/reference_w*.mat
+vivado/fft_test/vectors/gold_w*.txt
