@@ -1,0 +1,12 @@
+*.asv
+*.jou
+*.log
+.Xil/
+*.runs/
+*.cache/
+*.sim/
+*.gen/
+*.hw/
+matlab/rx_input_fxp.txt
+matlab/x_ref_fxp.txt
+matlab/rd_golden_fxp.txt
