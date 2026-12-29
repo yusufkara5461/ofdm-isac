@@ -56,6 +56,7 @@ for w = 1:num_win
     xlabel('Radial Velocity (m/s)'); ylabel('Range (m)');
     title(win_names{w});
 end
+exportgraphics(gcf, fullfile(params.fig_dir, 'window_comparison.pdf'), 'ContentType', 'vector');
 
 %% 2. Target Detection: CFAR + Local-Peak Selection
 Pfa_target    = 1e-4;                 % Requirement
@@ -106,6 +107,7 @@ for k = 1:3
     xlabel('Radial Velocity (m/s)'); ylabel('Range (m)');
     title(sprintf('%s: %d', det_titles{k}, sum(det_maps{k}(:))));
 end
+exportgraphics(gcf, fullfile(params.fig_dir, 'detection_steps.pdf'), 'ContentType', 'vector');
 
 %% 4. Communication Performance: BER vs. SNR
 SNR_list   = [0:2:14, 15, 16:2:20];   % SNR values to test (dB)
@@ -160,7 +162,7 @@ grid on; xlim([0 20]); ylim([1e-6 1]);
 xlabel('SNR (dB)'); ylabel('Bit Error Rate (BER)');
 legend('Our system', 'Ideal channel (noise only)', 'Target: BER = 10^{-3}', 'SNR = 15 dB', ...
        'Location', 'southwest');
-title('QPSK-OFDM BER Performance');
+exportgraphics(gcf, fullfile(params.fig_dir, 'ber_curve.pdf'), 'ContentType', 'vector');
 
 %% 5. Sensing Performance: Detection Probability (Pd) vs. SNR
 SNR_radar  = -40:2:-20;               % Echo SNR values to test (dB)
@@ -222,6 +224,7 @@ for c = 1:2
     legend('Our system', 'Target: P_d = 90%', 'Location', 'southeast');
     title(case_names{c});
 end
+exportgraphics(gcf, fullfile(params.fig_dir, 'pd_curve.pdf'), 'ContentType', 'vector');
 
 %% 6. Sensing Performance: False Alarm Probability (Pfa)
 num_maps   = 2000;                    % Range-Doppler maps that contain only noise

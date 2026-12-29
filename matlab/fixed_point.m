@@ -93,7 +93,7 @@ plot(bits_list([1 end]), [40 40], 'r--', 'LineWidth', 1.2);
 grid on; xticks(bits_list);
 xlabel('Word Length After the Input (bits)'); ylabel('Range-Doppler Map SQNR (dB)');
 legend('Input: 16 bits', sprintf('Selected: %d bits', bits_mid), 'Limit: 40 dB', 'Location', 'southeast');
-title('Effect of the Word Length');
+exportgraphics(gcf, fullfile(params.fig_dir, 'word_length.pdf'), 'ContentType', 'vector');
 
 %% 5. Communication: BER With the Quantized FFT Output
 rc_mat = reshape(rx_comm_stream, params.N_fft + params.N_cp, params.M);

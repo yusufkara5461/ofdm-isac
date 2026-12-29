@@ -71,3 +71,4 @@ plot(real(eq_data(1:2000)), imag(eq_data(1:2000)), 'b.');
 grid on; axis equal; xlim([-1.5 1.5]); ylim([-1.5 1.5]);
 xlabel('In-Phase (I)'); ylabel('Quadrature (Q)');
 title(sprintf('Equalized QPSK (BER = %.6f)', ber));
+exportgraphics(gcf, fullfile(params.fig_dir, 'receiver_outputs.pdf'), 'ContentType', 'vector');

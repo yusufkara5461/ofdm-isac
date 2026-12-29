@@ -114,3 +114,4 @@ grid on; xlim([sep_list(1) sep_list(end)]); ylim([0 105]);
 xlabel('Target Separation (m)'); ylabel('Both Targets Separated (%)');
 legend('20 MHz', '40 MHz', 'Location', 'southeast');
 title('Separation of Two Targets');
+exportgraphics(gcf, fullfile(params.fig_dir, 'bandwidth_comparison.pdf'), 'ContentType', 'vector');

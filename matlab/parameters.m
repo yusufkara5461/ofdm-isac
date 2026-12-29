@@ -1,6 +1,10 @@
 % Make the helper functions visible to all scripts
 addpath(fullfile(fileparts(mfilename('fullpath')), 'functions'));
 
+% Folder where every script saves its figures
+params.fig_dir = fullfile(fileparts(mfilename('fullpath')), 'figures');
+if ~exist(params.fig_dir, 'dir'), mkdir(params.fig_dir); end
+
 % Fundamental Parameters
 params.c       = 3e8;                  % Speed of light (m/s)
 params.fc      = 3.5e9;                % Carrier frequency: 3.5 GHz

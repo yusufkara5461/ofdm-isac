@@ -1,7 +1,7 @@
 ======================================================================
 OFDM-ISAC FPGA BİTİRME PROJESİ - İŞ LOGU
 Emre Derinkök, Yusuf Karamehmetoğlu
-Son güncelleme: 29.12.2026 (24. sürüm)
+Son güncelleme: 29.12.2026 (28. sürüm)
 ======================================================================
 
 DURUM İŞARETLERİ
@@ -41,8 +41,9 @@ Form 4 kapsamı: muhtemelen Görev 3 sonu (kesinleşmedi)
                        Neden: FPGA girişi yalnızca -1...+1 tutabiliyor. Gürültü
                        arttıkça en büyük giriş büyüyor (15 dB'de 0,33,
                        -20 dB'de 2,7). 1/4, -24 dB'de taşmaya başlıyor,
-                       1/8 tespit sınırı olan -28 dB'de de sığıyor
-                       (ölçülen en büyük: 7,08 / 8 = 0,88, taşma yok).
+                       1/8 tespit sınırı olan -28 dB'de de neredeyse hep sığıyor
+                       (MATLAB, 100 deneme: en büyük 8,12 / 8 = 1,01, çok
+                       seyrek ve küçük bir aşım, tespite etkisi beklenmiyor).
                        15 dB'de giriş SQNR'ı 57,8 dB, 40 dB sınırının üstünde.
                        2'nin kuvveti olduğu için donanımda bit kaydırmadır.
                        Tespiti etkilemez: CFAR ve interpolasyon orana bakar.
@@ -254,21 +255,21 @@ Form 4 kapsamı: muhtemelen Görev 3 sonu (kesinleşmedi)
 ======================================================================
 
 --- Form 4'te düzeltilecek ya da yazılacaklar ---
-  [ ] Rapor #1 (A) BER açıklaması: bitler Y/X'ten değil, Y/H'den çözülür
-  [ ] Rapor #2 (A) Algılama aralığı değişikliğini tasarım kararı olarak anlat
-  [ ] Rapor #3 (A) Hız çözünürlüğü hedefini ekle (Form 3'te yok)
-  [ ] Rapor #4 (A) Pd hedefinin SNR'ını belirt
-  [ ] Rapor #5 (A) BER hedefinin kanalını belirt (iki yollu kanal + gürültü)
-  [ ] Rapor #6 (A) Kabul kriterleri tablosu ve blok şeması (varsa ekle)
-  [ ] Rapor #13 (A) Spektrum kullanımı - menzil trade-off'u (Senaryo #5 sonuçlarıyla)
+  [x] Rapor #1 (A) BER açıklaması: bitler Y/X'ten değil, Y/H'den çözülür
+  [x] Rapor #2 (A) Algılama aralığı değişikliğini tasarım kararı olarak anlat
+  [x] Rapor #3 (A) Hız çözünürlüğü hedefini ekle (Form 3'te yok)
+  [x] Rapor #4 (A) Pd hedefinin SNR'ını belirt
+  [x] Rapor #5 (A) BER hedefinin kanalını belirt (iki yollu kanal + gürültü)
+  [x] Rapor #6 (A) Kabul kriterleri tablosu ve blok şeması (varsa ekle)
+  [x] Rapor #13 (A) Spektrum kullanımı - menzil trade-off'u (Senaryo #5 sonuçlarıyla)
         - Çözünürlük yalnızca banda bağlı: c / (2B)
         - Bant artırılabiliyorsa: çözünürlük iyileşir, bedeli daha fazla
           spektrum ve FPGA'da sembol başına daha az işlem süresi
         - Bant artırılamıyorsa: interpolasyon tek hedefin doğruluğunu
           artırır, ama yakın iki hedefi ayırmaz
-  [ ] Rapor #14 (A) CFAR sınırı ve CA / OS karşılaştırması (maskeleme)
-  [ ] Rapor #15 (A) Giriş ölçeklemesi: neden sabit 1/8 (bölüm 1'deki gerekçe)
-  [ ] Rapor #7 (B) Hafta tutarsızlığı: Görev 3 metinde 10-12, tabloda 10-13
+  [x] Rapor #14 (A) CFAR sınırı ve CA / OS karşılaştırması (maskeleme)
+  [x] Rapor #15 (A) Giriş ölçeklemesi: neden sabit 1/8 (bölüm 1'deki gerekçe)
+  [x] Rapor #7 (B) Hafta tutarsızlığı: Görev 3 metinde 10-12, tabloda 10-13
                 Görev 4 metinde 13-16, tabloda 14-16
   [ ] Rapor #8 (B) Demap: metodolojide PC'de, görev planında Verilog'da
   [ ] Rapor #9 (B) Verici IFFT'si: gereksinimlerde FPGA'da, metodolojide yok
@@ -360,3 +361,17 @@ Form 4 kapsamı: muhtemelen Görev 3 sonu (kesinleşmedi)
               bekleniyor.
   29.12.2026  Pfa ölçümü MATLAB'da doğrulandı (8,69e-5). Form 4 için gereken
               MATLAB işleri tamam.
+  29.12.2026  Form 4 yazılmaya başlandı (LaTeX, 5 bölüm). 1. bölüm taslağı,
+              2. bölüm ve blok şeması yazıldı. Form 3 tablosundaki haftalar
+              esas alındı (Görev 3: 10-13, Görev 4: 14-16). 13. haftadayız.
+              Üslup: B1-B2, sade ve akıcı akademik İngilizce.
+              1.1 (yapay zekâ kullanımı) en sona bırakıldı.
+  29.12.2026  3. bölüm yazıldı (3.6 FPGA Architecture Yusuf'a ayrıldı).
+              LaTeX kodlarına yorum satırı eklenmeyecek.
+              Kaynaklara Harris (1978) ve Rohling (1983) eklendi.
+              Yapılacak: Du (2026) makalesinin bütün yazarları bulunmalı.
+              0,33 ve 7,08'lik en büyük giriş değerleri için fixed_point.m'e
+              7. bölüm eklendi. MATLAB sonucu geldi, rapor (3.5) güncellendi.
+  29.12.2026  Kodlar grafikleri matlab/figures klasörüne PDF olarak kaydediyor.
+              4. bölüm yazıldı, bütün sayılar MATLAB çıktısından.
+              4.5 (FFT bloğu) Yusuf'a ayrıldı. Kalan: 5. bölüm ve 1.1.

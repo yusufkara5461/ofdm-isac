@@ -79,3 +79,4 @@ grid on; ylim([-5 105]);
 xlabel('Velocity Difference (m/s)'); ylabel('Weak Target Found (%)');
 legend('CA-CFAR', 'OS-CFAR', 'Location', 'southeast');
 title(sprintf('Weak Target Detection (%d trials per point)', num_trials));
+exportgraphics(gcf, fullfile(params.fig_dir, 'cfar_comparison.pdf'), 'ContentType', 'vector');
