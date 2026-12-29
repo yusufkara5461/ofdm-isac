@@ -100,19 +100,27 @@ rc_mat = reshape(rx_comm_stream, params.N_fft + params.N_cp, params.M);
 x_comm = rc_mat(params.N_cp + 1 : end, :) * input_scale;
 p_idx  = (1 : 8 : params.N_fft).';
 d_idx  = setdiff((1 : params.N_fft).', p_idx);
-n_err  = [0 0];
-for m = 1:2
-    fmts = {[], fmt};
+n_err  = [0 0 0];                     % Float Y/H, fixed Y/H, fixed Y*conj(H)
+for m = 1:3
+    fmts = {[], fmt, fmt};
     o    = radar_chain(x_comm, X_grid, params, fmts{m});
     H_p  = o.Y(p_idx, :) ./ X_grid(p_idx, :);
-    Z    = o.Y ./ interp1(p_idx, H_p, (1 : params.N_fft).', 'linear', 'extrap');
+    H_c  = interp1(p_idx, H_p, (1 : params.N_fft).', 'linear', 'extrap');
+    if m < 3
+        Z = o.Y ./ H_c;
+    else
+        q_step = fmt.Y(2) / 2^(fmt.Y(1) - 1);      % Same word length as Y
+        H_c    = round(H_c / q_step) * q_step;
+        Z      = o.Y .* conj(H_c);                 % No division: signs are the same
+    end
     dI   = (real(Z(d_idx, :)) < 0) ~= (real(X_grid(d_idx, :)) < 0);
     dQ   = (imag(Z(d_idx, :)) < 0) ~= (imag(X_grid(d_idx, :)) < 0);
     n_err(m) = sum(dI(:)) + sum(dQ(:));
 end
 fprintf('\n=== COMMUNICATION (SNR = %d dB, %d data bits) ===\n', SNR_dB, 2*numel(dI));
-fprintf('Bit errors, floating point : %d\n', n_err(1));
-fprintf('Bit errors, fixed point    : %d\n', n_err(2));
+fprintf('Bit errors, floating point              : %d\n', n_err(1));
+fprintf('Bit errors, fixed point                 : %d\n', n_err(2));
+fprintf('Bit errors, fixed point, no division    : %d\n', n_err(3));
 
 %% 6. Test Vectors for the Verilog Testbenches (integers, "I Q" per line)
 % x, X_ref, Y, H, Hw : 256 subcarriers/samples of symbol 1, then symbol 2, ...

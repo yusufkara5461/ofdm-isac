@@ -1,7 +1,7 @@
 ======================================================================
 OFDM-ISAC FPGA BİTİRME PROJESİ - İŞ LOGU
 Emre Derinkök, Yusuf Karamehmetoğlu
-Son güncelleme: 29.12.2026 (28. sürüm)
+Son güncelleme: 29.12.2026 (38. sürüm)
 ======================================================================
 
 DURUM İŞARETLERİ
@@ -247,7 +247,35 @@ Form 4 kapsamı: muhtemelen Görev 3 sonu (kesinleşmedi)
         Dikkat: CFAR penceresi 0 m'nin altındaki hücrelere de taşıyor (sarma).
         Modelde 16 hücre içinde sarılıyor (radar_chain.m), sorun görülmedi.
   [ ] FPGA #5 (C) Doppler FFT'si ve testi
-  [ ] FPGA #6 (C) CFAR ve demap FPGA'da mı PC'de mi, karar ver
+  [x] FPGA #6 (C) CFAR ve demap FPGA'da mı PC'de mi
+        KARAR: OS-CFAR ve komşu seçimi FPGA'da, interpolasyon da FPGA'da.
+        KARAR: CP çıkarma ve ölçekleme de FPGA'da (sayaç + 3 bit kaydırma).
+        KARAR: verici de FPGA'da (QPSK, IFFT, CP). PC: bitler + kanal.
+        Sıra: radar alıcısı -> haberleşme alıcısı -> verici.
+        KARAR: SDR'sız testte kanal PC'de (MATLAB) simüle edilir.
+        Kanalı FPGA'ya koyma fikri elendi: kanalın karttan bağımsız olması
+        testi daha inandırıcı yapar.
+        SDR'a geçilirse mimari o zaman yeniden değerlendirilir.
+        FİKİR (SDR aşaması): lab'da hedef yerine uzun kablo kullanmak.
+        SDR çıkışı -> zayıflatıcı -> uzun kablo -> SDR girişi.
+        Kablo sinyali geciktirir: 10 m kablo ~ 7,6 m, 20 m kablo ~ 15 m hedef
+        (kablo hızı ışığın %66'sı varsayıldı). Yalnızca menzili test eder,
+        hız (Doppler) oluşmaz. Cihaz gecikmesi kısa kabloyla kalibre edilir.
+        Zayıflatıcısız bağlanmamalı.
+        OS-CFAR tam sayılarla ve saymayla denendi (cfar.m,
+        functions/cfar_fixed.m): 1/alpha = 529/4096, 130 komşudan en az 98'i
+        sınırın altındaysa hedef. Bulunan hedefler aynı (-28 dB'de 186/200),
+        yanlış alarm ikisinde de 177 / 2 048 000 = 8,64e-5.
+        cfar_detect.m ve interpolate_peaks.m SİLİNMEYECEK (referans).
+        İnterpolasyon tam sayılarla denendi (interpolation.m,
+        functions/interpolate_fixed.m): kayma = (2n-p)/(n+p), hedef başına
+        2 bölme; genlik karekök yerine max(a, a - a/8 + b/2); 8 kesir biti.
+        200 hedef, menzil hatası (float / fixed): 15 dB 0,006 / 0,018 m,
+        0 dB 0,040 / 0,044 m, -20 dB 0,391 / 0,400 m.
+        KARAR: haberleşme alıcısı da FPGA'da, ama radar zincirinden SONRA.
+        Yetişmezse PC'de kalır.
+        QPSK'da bölme gerekmez: Y * conj(H) işaretleri Y/H ile aynı.
+        Kabaca 3-4 DSP (tahmin). Öncelik radar zincirinde.
 
 
 ======================================================================
@@ -271,8 +299,8 @@ Form 4 kapsamı: muhtemelen Görev 3 sonu (kesinleşmedi)
   [x] Rapor #15 (A) Giriş ölçeklemesi: neden sabit 1/8 (bölüm 1'deki gerekçe)
   [x] Rapor #7 (B) Hafta tutarsızlığı: Görev 3 metinde 10-12, tabloda 10-13
                 Görev 4 metinde 13-16, tabloda 14-16
-  [ ] Rapor #8 (B) Demap: metodolojide PC'de, görev planında Verilog'da
-  [ ] Rapor #9 (B) Verici IFFT'si: gereksinimlerde FPGA'da, metodolojide yok
+  [x] Rapor #8 (B) Demap: metodolojide PC'de, görev planında Verilog'da
+  [x] Rapor #9 (B) Verici IFFT'si: gereksinimlerde FPGA'da, metodolojide yok
   [ ] Rapor #10 (B) SDR: Form 1'de amaç, Form 3'te opsiyonel
   [ ] Rapor #11 (B) FFT ifadesi: "simülasyonda doğrulandı ve sentezlendi"
                  (kart üzerinde çalıştı denmeyecek)
@@ -282,11 +310,13 @@ Form 4 kapsamı: muhtemelen Görev 3 sonu (kesinleşmedi)
 ======================================================================
 6. AÇIK SORULAR
 ======================================================================
-  [ ] Soru #1 Kart Basys 3 mü? (seçilen çip: xc7a35tcpg236-1)
+  [ ] Soru #1 Kart: muhtemelen Nexys A7, kesin değil. Vivado projesinde seçili
+            çip xc7a35tcpg236-1; kart kesinleşince değişmeli ve FFT
+            yeniden sentezlenmeli.
   [ ] Soru #2 77 km/sa'ten hızlı hedef gerekli mi?
             Gerekliyse algılama aralığı kısaltılacak.
             Şimdilik gerekmediği varsayıldı (K_sense = 70).
-  [ ] Soru #3 PC - FPGA bağlantısı ne olacak? (UART vb.)
+  [ ] Soru #3 PC - FPGA bağlantısı ne olacak? (UART veya Ethernet)
   [ ] Soru #4 Form 4'ün son hali hangi haftayı kapsayacak?
 
 
@@ -375,3 +405,28 @@ Form 4 kapsamı: muhtemelen Görev 3 sonu (kesinleşmedi)
   29.12.2026  Kodlar grafikleri matlab/figures klasörüne PDF olarak kaydediyor.
               4. bölüm yazıldı, bütün sayılar MATLAB çıktısından.
               4.5 (FFT bloğu) Yusuf'a ayrıldı. Kalan: 5. bölüm ve 1.1.
+  29.12.2026  1.1 (yapay zekâ kullanımı) yazıldı. Yusuf kendi kullanımını
+              ekleyecek. Bütün bölümler Emre tarafından kendi cümleleriyle
+              yeniden yazılacak, sonra birlikte kontrol edilecek. 1.1'deki
+              "The text of this report was written by us" cümlesi ancak bu
+              yapılınca doğru olur, teslimden önce kontrol et.
+              Kalan: 5. bölüm, Yusuf'un kısımları (1.1, 2.3, 3.6, 4.5).
+  29.12.2026  OS-CFAR'ın FPGA'da olmasına karar verildi, blok şeması ve 3.1
+              buna göre güncellendi.
+  29.12.2026  Haberleşme alıcısı da FPGA planına alındı (radardan sonra).
+              fixed_point.m'e bölmesiz bit çözme testi eklendi.
+  29.12.2026  Alıcıların tamamı FPGA planına alındı (CP, ölçekleme,
+              interpolasyon dahil). Şema ve 3.1 güncellendi.
+  29.12.2026  Verici de FPGA planına alındı; şema, 1.2, 1.4, 2.2 ve 3.1 güncellendi.
+              Wu 2025 makalesi okundu: 'kaçağı kabloyla önlediler' ifadesi
+              yanlıştı (Form 3'ten gelmiş), 1.4'te düzeltildi.
+  29.12.2026  SDR'sız testte kanalın PC'de kalmasına karar verildi.
+  29.12.2026  SDR aşaması için uzun kabloyla menzil testi fikri eklendi.
+  29.12.2026  Du, Zhou, Prieels ve Sturm makaleleri raporla karşılaştırıldı.
+              1.4'te dört ifade düzeltildi, 3. bölüme Sturm ve Prieels atıfları
+              eklendi, Du'nun yazar listesi tamamlandı.
+              Not: Form 3'teki '-15 dB yan lob rastgele veriden' ifadesi yanlış;
+              Sturm'de -15 dB darbe şeklinden, veriden gelen yaklaşık -30 dB.
+  29.12.2026  İnterpolasyonun tam sayı hali doğrulandı, 3.5 ve 4.4'e eklendi.
+  29.12.2026  CFAR'ın tam sayı (sayma) hali doğrulandı, 3.5 ve 4.4'e eklendi.
+              Radar zincirinin bütün hesapları sınırlı bitle denenmiş oldu.
