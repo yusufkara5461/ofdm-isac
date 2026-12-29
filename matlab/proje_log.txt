@@ -1,0 +1,362 @@
+======================================================================
+OFDM-ISAC FPGA BİTİRME PROJESİ - İŞ LOGU
+Emre Derinkök, Yusuf Karamehmetoğlu
+Son güncelleme: 29.12.2026 (24. sürüm)
+======================================================================
+
+DURUM İŞARETLERİ
+  [ ] yapılacak    [~] kısmen var    [x] tamam    [-] ertelendi
+
+ÖNCELİK
+  (A) Form 4'ten önce gerekli
+  (B) Form 4'ten önce yapılırsa iyi olur
+  (C) sonraki aşama
+
+Form 4 kapsamı: muhtemelen Görev 3 sonu (kesinleşmedi)
+
+
+======================================================================
+0. SIRADAKİ ADIMLAR
+======================================================================
+  1) [x] MATLAB referans modeli (Görev 2)
+  2) [ ] Form 4 raporu (Emre) - LaTeX şablonu bekleniyor
+  3) [x] fixed_point.m (Görev 3, MATLAB kısmı)
+
+  Yusuf'a iletilecek: FPGA #1 ve bölüm 3'teki notlar
+
+
+======================================================================
+1. ALINAN KARARLAR
+======================================================================
+  fc = 3,5 GHz, B = 20 MHz, N = 256, CP = 32, M = 128, QPSK : aynı kalıyor
+  Bant genişliği     : 20 MHz ana ayar + interpolasyon,
+                       40 MHz karşılaştırma senaryosu
+  Pencere            : Hann (kesinleşti, 29.12.2026)
+  CFAR               : OS-CFAR, koruma 2 menzil x 3 hız hücresi (her yönde),
+                       ileride ayarlanabilir. CA-CFAR raporda karşılaştırma.
+                       Tek hedefte ikisinin Pd'si aynı, yakın hedefte OS üstün.
+  Çalışma şekli      : tasarım kararları önce Emre'ye sorulacak
+  FFT girişi         : I ve Q ayrı ayrı 16 bit
+  Giriş ölçeklemesi  : sabit 1/8 (PC'de, FPGA'ya göndermeden önce)
+                       Neden: FPGA girişi yalnızca -1...+1 tutabiliyor. Gürültü
+                       arttıkça en büyük giriş büyüyor (15 dB'de 0,33,
+                       -20 dB'de 2,7). 1/4, -24 dB'de taşmaya başlıyor,
+                       1/8 tespit sınırı olan -28 dB'de de sığıyor
+                       (ölçülen en büyük: 7,08 / 8 = 0,88, taşma yok).
+                       15 dB'de giriş SQNR'ı 57,8 dB, 40 dB sınırının üstünde.
+                       2'nin kuvveti olduğu için donanımda bit kaydırmadır.
+                       Tespiti etkilemez: CFAR ve interpolasyon orana bakar.
+  Bit genişlikleri   : ŞİMDİLİK, FPGA kaynak durumuna göre DEĞİŞEBİLİR
+                       (fixed_point.m'de tek yerden ayarlanabilir olacak)
+                         giriş (1/8 ölçekli)  16 bit   +/-1
+                         FFT çıkışı (Y)       18 bit   +/-16
+                         Y/X ve Hann (H)      18 bit   +/-16
+                         menzil IFFT'si       18 bit   +/-1/2
+                         Doppler FFT'si       18 bit   +/-1/16
+                       Neden 18: I + Q = 36 bit, bir BRAM satırına tam sığar.
+                       16 bit de aynı BRAM sayısını harcar (2 BRAM).
+                       Harita SQNR'ı, 15 dB: 18/18 bit 64,6 dB,
+                       16/18 bit 60,8 dB, 16/16 bit 58,1 dB (hedef 40 dB)
+  Haberleşme ve radar: FFT'den sonra iki ayrı kol
+                       radar Y/X, haberleşme Y/H
+
+  UYGULANANLAR:
+  Algılama aralığı   : 70 sembolde bir (yaklaşık 1 ms)
+                       hızda 1 sıra : 23,25 m/s -> 0,33 m/s
+                       en yüksek hız: +/-1488 m/s -> +/-21 m/s
+  Radar belleği      : yalnızca ilk 16 menzil hücresi saklanır
+
+
+======================================================================
+2. MATLAB - GÖREV 2 (referans modeli)
+======================================================================
+
+--- parameters.m ---
+  [x] parameters.m #1 (A) Algılama aralığını ekle, dv ve v_max'ı buna göre hesapla
+        Neden: şu an gözlem 1,84 ms, yavaş hedef duran hedeften ayrılmıyor.
+  [x] parameters.m #2 (B) 32. satırdaki fprintf hatası (tek %.2f, üç değer)
+
+--- transmitter.m ---
+  [x] transmitter.m #1 (A) rng(1) ekle
+        Neden: her çalıştırmada aynı veri çıksın, FPGA ile karşılaştırılsın.
+
+--- channel.m ---
+  [x] channel.m #1 (A) Doppler'i yeni algılama aralığına göre uygula (parameters.m #1 ile birlikte)
+  [x] channel.m #2 (A) Kesirli gecikme ekle
+        Neden: round() mesafeyi 7,5 m'nin katına yuvarlıyor (18 m -> 15 m).
+  [x] channel.m #3 (A) Hedefleri hücrelere tam denk gelmeyecek şekilde seç
+        Neden: 46,5 m/s tam 2 hücre, sorunu gizliyor.
+        Yeni hızlar +/-21 m/s içinde olmalı.
+  [x] channel.m #4 (B) "Telafi etmek için kaydırıyoruz" yorumunu düzelt
+        Doğrusu: kaydırma yankının gecikmesini oluşturur.
+
+--- receiver.m ---
+  [x] receiver.m #1 (A) Haberleşme kolu ayrı kanal kullansın
+        Neden: şu an radar yankısını çözüyor.
+        15 dB'de BER: yankıda ~0,014, haberleşme kanalında ~0,00006
+        Çözüm: channel.m artık iki sinyal üretiyor:
+        rx_stream (radar yankısı), rx_comm_stream (kullanıcının sinyali)
+  [x] receiver.m #2 (A) Pilotları BER sayımından çıkar
+        metrics.m'de tamam. fixed_point.m'de hâlâ yapılacak (fixed_point.m #8)
+        Neden: pilotta hata hiç çıkmaz, BER 1/8 oranında düşük görünür.
+  [x] receiver.m #3 (B) 16-17. satırlardaki "along rows/columns" yorumlarını netleştir
+
+  [~] receiver.m #4 (B) Grafiklerdeki xlim([-150 150]) sınırını yeni hıza göre ayarla
+        receiver.m'de tamam. metrics.m ve fixed_point.m'de duruyor.
+
+--- metrics.m ---
+  [x] metrics.m #1 (A) Yan yana tespitlerden yalnızca en büyüğünü al
+        Neden: tek hedef (18 m, 35 m/s) 7 hedef olarak sayıldı.
+  [x] metrics.m #2 (A) Pencere ekle ve karşılaştır: penceresiz, Hann, Hamming, Blackman
+        İlk tercih: Hann. Pencere tek başına yetmiyor, metrics.m #1 ile kullanılacak.
+        Dikkat: menzil penceresi alt taşıyıcılara -128...127 sırasında
+        uygulanmalı (kesirli gecikmede 128. satırda faz sıçraması var).
+        Sonuç (60 m'deki sızıntı / SNR kaybı):
+        penceresiz -23,1 dB / 0      Hann     -49,8 dB / 3,52 dB
+        Hamming    -41,5 dB / 2,69   Blackman -51,2 dB / 4,74 dB
+        OS-CFAR ile sistem denemesi (200 deneme, Octave):
+                     -30 dB Pd   15 dB'de tek hedefte tespit sayısı
+        penceresiz     %84          26,0
+        Hann           %58           1,04
+        Hamming        %67           3,03
+        Blackman       %36           1,06
+  [x] metrics.m #3 (A) Pd - SNR eğrisi: rastgele konum, duran / hareketli
+        200 deneme/nokta, menzil 7,5-30 m, hız 1-20 m/s (iki yönde)
+        Octave: -28 dB'de duran %98, hareketli %93; -26 dB ve üstü ~%100
+        %90 hedefi: duran ~-28,5 dB, hareketli ~-28,2 dB
+        Yansıma ve verici sızıntısı modelde yok.
+        Neden: Pd hiç ölçülmüyor. 15 dB radar için çok kolay,
+        ilk denemede %90 Pd yaklaşık -33 dB'de elde edildi.
+  [x] metrics.m #4 (A) Tepe interpolasyonu ekle (interpolate_peaks.m)
+        Yöntem: Hann oranı, menzil ve hız. Yöntem karşılaştırması yapılmayacak.
+        Sonuç (Octave): 15,0 -> 17,99 m (gerçek 18)
+                        22,5 m, 4,65 m/s -> 26,00 m, 4,80 m/s (gerçek 26 / 4,8)
+        Pencere değişirse formül de değişmeli.
+        Neden: bant aynı kalırken tek hedefin mesafe hatasını azaltır.
+        Örnek: 18 m'deki hedef şu an 15 m görünüyor.
+        Not: çözünürlüğü değiştirmez, yakın iki hedefi ayırmaz.
+  [x] metrics.m #5 (A) BER - SNR eğrisi, pilotlar sayım dışında
+        30 çerçeve, nokta başına 1.720.320 bit. Octave sonucu:
+        15 dB'de BER 5,6e-5 (96 hata), hedef < 1e-3 : TUTUYOR
+        10^-3 hedefine yaklaşık 12,7 dB'de ulaşılıyor (~2,3 dB pay)
+  [x] metrics.m #6 (A) Pfa ölçümü (OS-CFAR, yalnızca gürültü, 2000 harita)
+        MATLAB: 2.048.000 hücrede 178 yanlış alarm, Pfa = 8,69e-5 (hedef < 1e-4)
+  [x] CFAR eşik formülü kontrol edildi
+        Penceresiz, yalnızca gürültüyle Pfa ~0,9e-4 (hedef 1e-4)
+        Hann ile aynı ayarda 1,8e-4'e çıkıyor. Bu yüzden CFAR ayarı 4e-5
+        yapıldı, ölçülen Pfa ~0,8e-4 (Octave, 900 deneme).
+  [x] cfar_comparison.m eklendi: CA-CFAR ve OS-CFAR karşılaştırması
+        Aynı menzilde zayıf hedef (genlik 0,3), 15 dB, 100 deneme/nokta:
+        hız farkı 1,25-2,25 m/s -> CA %0, OS %100 (maskeleme)
+        2,75 m/s ve üstü        -> ikisi de %100
+        Ana sistem OS-CFAR'a geçti.
+        FPGA'da sıralama gerekmez: eğitim hücrelerinin en az %75'i, test
+        hücresi / katsayı değerinden küçük mü diye saymak yeterli.
+        OS sıralama konumu: %75 (ayarlanabilir)
+  [x] cfar_detect.m eklendi (CFAR + komşu seçimi, ortak fonksiyon)
+        Sınır: AYNI hızdaki iki hedef 15 m aralıkta teke iniyor,
+        ~19 m aralıkta ayrılıyor (Hann, 20 MHz). Raporda belirtilecek.
+
+--- Senaryolar (Form 3'te söz verilen) ---
+  [x] Senaryo #1 (A) Gürültüsüz tek hedef testi
+  [x] Senaryo #2 (A) 6 farklı mesafe / hız / SNR senaryosu
+  [x] Senaryo #3 (A) Gerçek - bulunan - hata tablosu (scenarios.m)
+        6 deneme, her biri 100 tekrar (Octave): hedeflerin hepsi 100/100 bulundu.
+        RMS menzil hatası: 0 dB'de en çok 0,06 m, -20 dB'de 0,40 m
+        İki hedefin sınırı (0,7 katlı hedef 26 m): -20 dB 100/100,
+        -24 dB 70/100, -26 dB 26/100
+        Gürültüsüz durumda 100 dB altındaki hücreler yok sayılıyor
+        (CFAR sayısal yuvarlama kalıntısını hedef sanıyordu).
+  [x] Senaryo #5 (A) Bant genişliği karşılaştırması: 20 MHz ve 40 MHz
+        20 MHz ana ayar, 40 MHz yalnızca MATLAB'da ikinci senaryo.
+        40 MHz'de: çözünürlük 7,5 m -> 3,75 m, K_sense = 140,
+        sembol süresi 14,4 us -> 7,2 us
+        Dosya: bandwidth_comparison.m (15 dB, 100 deneme/nokta, Octave)
+        Tek hedef 18 m : 20 MHz 15,00 -> 17,99 m, 40 MHz 18,75 -> 18,00 m
+        Aynı hızda iki hedefin her zaman ayrıldığı mesafe:
+        20 MHz ~18-19 m, 40 MHz ~9 m (ikisi de yaklaşık 2,4 hücre)
+        MATLAB: 20 MHz'de 18 m %98, 19 m %100; 40 MHz'de 9 m %100
+        Not: teorik 7,5 / 3,75 m'den büyük, nedeni Hann ve komşu seçimi.
+  [ ] Senaryo #4 (B) Test verilerini dosyaya kaydet
+
+
+======================================================================
+3. SABİT NOKTA - GÖREV 3   (MATLAB: Emre / test dosyaları, FFT IP: Yusuf)
+======================================================================
+  YENİ DOSYALAR
+   fixed_point.m             : baştan yazıldı
+   functions/radar_chain.m   : radar zinciri, ondalıklı ya da sabit nokta
+  SONUÇLAR (Octave)
+   Harita SQNR'ı 64,4 dB (15 dB SNR, hedef 40 dB), taşma yok
+   Ondalıklı ve sabit nokta aynı hedefleri buluyor (15 ... -28 dB)
+   Haberleşme: ikisinde de 3 bit hatası (57.344 bitte)
+   Ara aşama bitine göre harita SQNR'ı (giriş 16 bit):
+     8: 3,9   10: 16,0   12: 28,8   14: 41,4   16: 53,7   18: 64,4   20: 69,3 dB
+     FPGA dar gelirse 16 bit rahat, 14 bit sınırda geçiyor.
+  YUSUF İÇİN NOTLAR
+   - Test dosyaları matlab/test_vectors klasöründe, satır başına "I Q" tam sayı:
+     x, X_ref, Y, H, Hw : 1. sembolün 256 değeri, sonra 2. sembol ...
+     range              : 1. sembolün 16 menzil hücresi, sonra 2. sembol ...
+     RD                 : 1. menzil hücresinin 128 hızı, sonra 2. hücre ...
+                          (doğal FFT sırası, kaydırılmamış)
+   - H = Y * conj(X) / kök(2). Bölücü yok: (a*sI + b*sQ)/2, (b*sI - a*sQ)/2
+   - Model FFT'yi tam hesaplayıp yalnızca çıkışını yuvarlıyor. FFT IP'nin iç
+     yuvarlaması farklı, bu yüzden FFT çıkışında bit-bit değil toleranslı
+     karşılaştırma gerekir. H ve Hw, aynı Y girişiyle bit-bit tutmalı.
+   - Yuvarlama: MATLAB round (yarımlar sıfırdan uzağa). IP'de convergent.
+   - CFAR kenarı: 16 hücre içinde sarılıyor.
+
+--- fixed_point.m ---
+  [x] fixed_point.m #1 (A) Referans dosyasını RD_ref yerine RD_q'dan üret (108. satır)
+        Neden: hücrelerin ~%5'i farklı, doğru Verilog bile hata verirdi.
+  [x] fixed_point.m #2 (A) selected_bw 12 -> 16
+  [x] fixed_point.m #3 (A) Bölmeyi toplama/çıkarma yöntemine çevir (FPGA #1 ile aynı)
+  [x] fixed_point.m #4 (A) Ondalıklı ve sabit nokta tahminlerini karşılaştır
+        Kriter: menzil ve hız farkı en fazla 1 hücre
+  [x] fixed_point.m #5 (A) Her adımda taşma (doyma) sayısını raporla
+  [x] fixed_point.m #6 (A) Ara adımları kaydet: Y, H, menzil
+        Neden: her Verilog bloğu ayrı test edilebilsin.
+  [x] fixed_point.m #7 (A) FFT için tolerans ölçütünü yaz
+        FFT'nin içi MATLAB'da ondalıklı. Birebir eşleşme istenirse
+        AMD'nin bit-doğru modeli gerekir. Geçici sınır: 40 dB SQNR
+  [x] fixed_point.m #8 (B) BER'de pilotları sayımdan çıkar (receiver.m #2 ile aynı)
+
+
+======================================================================
+4. FPGA - GÖREV 4
+======================================================================
+  [x] FFT testi #1 256'lık FFT IP simülasyonu (13.12.2026, Vivado 2023.1)
+        En kötü SQNR: 8 bit 33,2 / 10 bit 45,5 / 12 bit 57,1 / 16 bit 81,0 dB
+  [x] FFT testi #2 Sentez, 16 bit: 783 LUT, 1339 FF, 4 DSP, 2,5 BRAM
+  [ ] FFT testi #3 (B) Notu düzelt: "10 bit sınırı geçti"
+        Giriş yuvarlaması eklenince OFDM için toplam ~37 dB, 40'ın altında.
+  [ ] FFT testi #4 (B) fft_test README'sini güncelle (test yapılmadı görünüyor)
+  [ ] FFT testi #5 (C) Zamanlama raporu al (100 MHz doğrulanmadı)
+  [ ] FFT testi #6 (C) FFT süresini ölç
+        Tahmin ~16 us, sembol süresi 14,4 us. Radar için sorun değil,
+        haberleşme her sembolü işleyecekse Radix-4 gerekebilir.
+
+  [ ] FPGA #1 (A) Y/X bloğu: bölücü yok, toplama/çıkarma kullan
+        X = 1+j için Y/X -> (a+b) + j(b-a). Sabit ölçek karşılaştırmada
+        hesaba katılacak.
+  [ ] FPGA #2 (C) FFT çıkışını 25 bitten 18 bite indiren blok
+        I + Q = 36 bit, bir BRAM satırına sığar.
+  [ ] FPGA #3 (C) Menzil IFFT'si ve testi
+  [ ] FPGA #4 (C) Bellek (ilk 16 menzil hücresi)
+        Dikkat: CFAR penceresi 0 m'nin altındaki hücrelere de taşıyor (sarma).
+        Modelde 16 hücre içinde sarılıyor (radar_chain.m), sorun görülmedi.
+  [ ] FPGA #5 (C) Doppler FFT'si ve testi
+  [ ] FPGA #6 (C) CFAR ve demap FPGA'da mı PC'de mi, karar ver
+
+
+======================================================================
+5. RAPOR
+======================================================================
+
+--- Form 4'te düzeltilecek ya da yazılacaklar ---
+  [ ] Rapor #1 (A) BER açıklaması: bitler Y/X'ten değil, Y/H'den çözülür
+  [ ] Rapor #2 (A) Algılama aralığı değişikliğini tasarım kararı olarak anlat
+  [ ] Rapor #3 (A) Hız çözünürlüğü hedefini ekle (Form 3'te yok)
+  [ ] Rapor #4 (A) Pd hedefinin SNR'ını belirt
+  [ ] Rapor #5 (A) BER hedefinin kanalını belirt (iki yollu kanal + gürültü)
+  [ ] Rapor #6 (A) Kabul kriterleri tablosu ve blok şeması (varsa ekle)
+  [ ] Rapor #13 (A) Spektrum kullanımı - menzil trade-off'u (Senaryo #5 sonuçlarıyla)
+        - Çözünürlük yalnızca banda bağlı: c / (2B)
+        - Bant artırılabiliyorsa: çözünürlük iyileşir, bedeli daha fazla
+          spektrum ve FPGA'da sembol başına daha az işlem süresi
+        - Bant artırılamıyorsa: interpolasyon tek hedefin doğruluğunu
+          artırır, ama yakın iki hedefi ayırmaz
+  [ ] Rapor #14 (A) CFAR sınırı ve CA / OS karşılaştırması (maskeleme)
+  [ ] Rapor #15 (A) Giriş ölçeklemesi: neden sabit 1/8 (bölüm 1'deki gerekçe)
+  [ ] Rapor #7 (B) Hafta tutarsızlığı: Görev 3 metinde 10-12, tabloda 10-13
+                Görev 4 metinde 13-16, tabloda 14-16
+  [ ] Rapor #8 (B) Demap: metodolojide PC'de, görev planında Verilog'da
+  [ ] Rapor #9 (B) Verici IFFT'si: gereksinimlerde FPGA'da, metodolojide yok
+  [ ] Rapor #10 (B) SDR: Form 1'de amaç, Form 3'te opsiyonel
+  [ ] Rapor #11 (B) FFT ifadesi: "simülasyonda doğrulandı ve sentezlendi"
+                 (kart üzerinde çalıştı denmeyecek)
+  [ ] Rapor #12 (B) Pencere seçimi için 2-3 kaynak bul
+
+
+======================================================================
+6. AÇIK SORULAR
+======================================================================
+  [ ] Soru #1 Kart Basys 3 mü? (seçilen çip: xc7a35tcpg236-1)
+  [ ] Soru #2 77 km/sa'ten hızlı hedef gerekli mi?
+            Gerekliyse algılama aralığı kısaltılacak.
+            Şimdilik gerekmediği varsayıldı (K_sense = 70).
+  [ ] Soru #3 PC - FPGA bağlantısı ne olacak? (UART vb.)
+  [ ] Soru #4 Form 4'ün son hali hangi haftayı kapsayacak?
+
+
+======================================================================
+7. FİKİRLER (kapsama alınmadı)
+======================================================================
+  [ ] Fikir #1 Uyarlanabilir algılama (Emre)
+        Hann ile normal tarama. Eşiğe yakın "şüpheli" hücre varsa ikinci
+        bakış: Hamming ile yeniden işle ya da sonraki ölçümle doğrula.
+        Dikkat: ikinci şans yanlış alarmı artırır, Pfa yeniden ölçülmeli.
+
+
+======================================================================
+8. GEÇMİŞ
+======================================================================
+  28.12.2026  Form 1 ve Form 3 incelendi.
+  28.12.2026  MATLAB kodları incelendi (6 dosya). Radar kolu doğru çalışıyor,
+              düzeltmeler listelendi.
+  28.12.2026  FFT testi, Vivado dosyaları ve sonuçları incelendi.
+              16 bit kararı uygun bulundu.
+  29.12.2026  Bu log oluşturuldu.
+  29.12.2026  parameters.m ve channel.m yenilendi (bölüm 2'deki maddeler).
+              Octave'da mevcut receiver.m ile denendi, tepeler beklenen yerde:
+              18 m / 0 m/s   -> 15,0 m / 0 m/s
+              26 m / 4,8 m/s -> 22,5 m / 4,65 m/s
+              MATLAB'da çalıştırılması bekleniyor.
+  29.12.2026  20 MHz'de kalınmasına, interpolasyon ve 40 MHz karşılaştırması
+              eklenmesine karar verildi. Kısaltmalar dosya adlarıyla değiştirildi.
+  29.12.2026  transmitter.m (sabit tohum), channel.m (haberleşme kanalı) ve
+              receiver.m yenilendi. Octave sonucu, 15 dB:
+              BER 0,000052 (yalnızca veri alt taşıyıcıları, hedef < 0,001)
+              Radar tepeleri değişmedi. MATLAB'da çalıştırılması bekleniyor.
+  29.12.2026  parameters, transmitter, channel ve receiver MATLAB'da
+              çalıştırıldı, sonuçlar uyumlu: BER 0,000070 (4 / 57344).
+  29.12.2026  metrics.m yeniden yazılmaya başlandı. 1. bölüm: dört pencerenin
+              karşılaştırması. BER eğrisi ve CFAR bölümleri sonra eklenecek.
+  29.12.2026  Pencereleme MATLAB'da doğrulandı. metrics.m'e 2. bölüm (CFAR ve
+              komşu seçimi) eklendi. MATLAB'da çalıştırılması bekleniyor.
+  29.12.2026  CFAR koruma hücreleri kararlaştırıldı. CA / OS karşılaştırması
+              eklendi. MATLAB'da çalıştırılması bekleniyor.
+  29.12.2026  Ana sistem OS-CFAR'a geçirildi (metrics.m). Pencere kararı açık,
+              öneri Hann.
+  29.12.2026  Pencere kararı: Hann. Uyarlanabilir algılama fikri not edildi.
+  29.12.2026  OS-CFAR MATLAB'da doğrulandı. Hann oranıyla interpolasyon eklendi,
+              MATLAB'da çalıştırılması bekleniyor.
+  29.12.2026  cfar_detect.m ve interpolate_peaks.m, matlab/functions klasörüne
+              alındı. Klasör yolu parameters.m'in başında ekleniyor.
+  29.12.2026  İnterpolasyon MATLAB'da doğrulandı (17,99 m ve 25,99 m / 4,80 m/s).
+              caxis yerine clim kullanılıyor (MATLAB R2022a ve sonrası gerekir).
+  29.12.2026  metrics.m'e BER - SNR eğrisi eklendi. MATLAB'da çalıştırılması
+              bekleniyor.
+  29.12.2026  BER eğrisi MATLAB'da doğrulandı: 15 dB'de 5,81e-5 (100 hata).
+              metrics.m'e Pd - SNR eğrisi eklendi, MATLAB'da çalıştırılması
+              bekleniyor.
+  29.12.2026  Pd eğrisi MATLAB'da doğrulandı (%90: -28 ile -29 dB arası).
+              scenarios.m eklendi, MATLAB'da çalıştırılması bekleniyor.
+  29.12.2026  scenarios.m MATLAB'da doğrulandı. bandwidth_comparison.m eklendi,
+              MATLAB'da çalıştırılması bekleniyor. Görev 2'nin (A) işleri bitti.
+  29.12.2026  bandwidth_comparison.m MATLAB'da doğrulandı. GÖREV 2 TAMAM.
+  29.12.2026  Görev 3'ü muhtemelen Yusuf yapacak, devir notları eklendi.
+              Raporlama aşamasına geçildi.
+  29.12.2026  Görev 3'ün MATLAB kısmını Emre yapıyor. Giriş ölçeklemesi 1/8
+              olarak kararlaştırıldı.
+  29.12.2026  Aşama bit genişlikleri şimdilik kararlaştırıldı (giriş 16,
+              sonrası 18 bit).
+  29.12.2026  fixed_point.m yeniden yazıldı, radar_chain.m eklendi.
+              MATLAB'da çalıştırılması bekleniyor.
+  29.12.2026  fixed_point.m MATLAB'da doğrulandı: harita SQNR'ı 64,1 dB,
+              taşma yok, ondalıklı modelle aynı hedefler, BER aynı (4 hata).
+              GÖREV 3'ÜN MATLAB KISMI TAMAM. Sırada Form 4 raporu.
+  29.12.2026  metrics.m'e Pfa ölçümü eklendi, MATLAB'da çalıştırılması
+              bekleniyor.
+  29.12.2026  Pfa ölçümü MATLAB'da doğrulandı (8,69e-5). Form 4 için gereken
+              MATLAB işleri tamam.

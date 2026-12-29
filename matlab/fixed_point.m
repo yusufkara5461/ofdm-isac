@@ -1,170 +1,134 @@
-if ~exist('params', 'var')
-    parameters;
-end
+% Fixed-point model of the radar chain, compared with the floating-point model.
+% The FFTs are computed exactly and rounded at their OUTPUT; the internal rounding
+% of the FFT IP is measured separately (see check_fft_result.m).
 if ~exist('rx_stream', 'var')
     channel;
 end
 
-%% Floating-Point Reference (Radar Branch)
-rx_mat         = reshape(rx_stream, params.N_fft + params.N_cp, params.M);
-rx_radar_no_cp = rx_mat(params.N_cp + 1 : end, :);
+%% 1. Word Lengths (change them here if the FPGA resources require it)
+input_scale = 1/8;                    % Applied on the PC, avoids overflow down to -28 dB
+bits_in     = 16;                     % Input word length
+bits_mid    = 18;                     % Word length of all later stages
+make_fmt = @(b_in, b) struct( ...     % [word length, ruler limit]
+    'x',      [b_in, 1], ...
+    'Y',      [b, 16], ...
+    'H',      [b, 16], ...
+    'Hw',     [b, 16], ...
+    'range',  [b, 1/2], ...
+    'rangew', [b, 1/2], ...
+    'RD',     [b, 1/16]);
+fmt = make_fmt(bits_in, bits_mid);
 
-Y_ref      = fft(rx_radar_no_cp, params.N_fft, 1);
-H_ref      = Y_ref ./ X_grid;
-range_ref  = ifft(H_ref, params.N_fft, 1);
-RD_ref     = fftshift(fft(range_ref, params.M, 2), 2) / params.M;
-RD_ref_dB  = 20 * log10(abs(RD_ref) + eps);
+%% 2. One Example: Floating Point vs. Fixed Point
+rx_mat_f = reshape(rx_stream, params.N_fft + params.N_cp, params.M);
+x_in     = rx_mat_f(params.N_cp + 1 : end, :) * input_scale;
+ref      = radar_chain(x_in, X_grid, params, []);
+fxp      = radar_chain(x_in, X_grid, params, fmt);
 
-%% Bit-Width Sweep (8, 10, 12, 14, 16 bits)
-bit_widths  = [8, 10, 12, 14, 16];
-sqnr_list   = zeros(size(bit_widths));
-ber_fxp     = zeros(size(bit_widths));
-selected_bw = 12; % Chosen bit-width for visual comparison and vector export
+sqnr   = @(r, z) 10*log10(sum(abs(r(:)).^2) / sum(abs(r(:) - z(:)).^2));
+stages = {'x', 'Y', 'H', 'range', 'RD'};
+labels = {'Input', 'FFT output (Y)', 'Y/X (H)', 'Range IFFT', 'Doppler FFT'};
 
-% Prepare 10 frames at 15 dB SNR to evaluate communication BER vs. bit-width
-SNR_test     = 15;
-num_frames   = 10;
-bits_per_sym = log2(params.mod_ord);
-total_bits   = params.N_fft * params.M * bits_per_sym;
-pilot_idx    = 1 : 8 : params.N_fft;
-
-% Floating-point BER baseline at 15 dB SNR
-comm_delay = 3;
-comm_gain2 = 0.25;
-rx_comm    = tx_stream + comm_gain2 * [zeros(comm_delay, 1); tx_stream(1 : end - comm_delay)];
-rx_comm_15 = awgn(rx_comm, SNR_test, 'measured');
-rc_mat     = reshape(rx_comm_15, params.N_fft + params.N_cp, params.M);
-rc_no_cp   = rc_mat(params.N_cp + 1 : end, :);
-
-Y_comm_ref = fft(rc_no_cp, params.N_fft, 1);
-H_comm_ref = Y_comm_ref ./ X_grid;
-H_est_ref  = zeros(params.N_fft, params.M);
-for m = 1:params.M
-    H_est_ref(:, m) = interp1(pilot_idx, H_comm_ref(pilot_idx, m), 1:params.N_fft, 'linear', 'extrap');
+fprintf('\n=== FIXED-POINT STAGES (SNR = %d dB) ===\n', SNR_dB);
+fprintf('%-16s %-6s %-10s %-12s %-12s %-10s\n', 'Stage', 'Bits', 'Ruler', 'Largest', 'SQNR (dB)', 'Overflows');
+for s = 1:length(stages)
+    f = fmt.(stages{s});
+    v = ref.(stages{s});
+    fprintf('%-16s %-6d %-10s %-12.4f %-12.1f %-10d\n', labels{s}, f(1), sprintf('+/-%g', f(2)), ...
+        max(abs([real(v(:)); imag(v(:))])), sqnr(v, fxp.(stages{s})), fxp.overflow.(stages{s}));
 end
-Y_eq_ref    = Y_comm_ref ./ H_est_ref;
-bits_ref    = [real(Y_eq_ref(:)) < 0, imag(Y_eq_ref(:)) < 0].';
-ber_float   = sum(tx_bits ~= bits_ref(:)) / length(tx_bits);
 
-for b = 1:length(bit_widths)
-    W = bit_widths(b);
+%% 3. Do Both Models Find the Same Targets?
+SNR_fx    = [15, 0, -20, -26, -28];   % SNR values to test (dB)
+trials_fx = 100;                      % Trials per SNR, random single target
+k_fx = [0 : params.N_fft/2 - 1, -params.N_fft/2 : -1].';
+t_fx = (0 : params.N_fft - 1).' / params.fs + (0 : params.M - 1) * params.T_rep;
+rng(1);
 
-    % --- A. Radar Fixed-Point Processing ---
-    rx_q    = to_fixed(rx_radar_no_cp, W, 1); % Range [-1, 1)
-    X_q     = to_fixed(X_grid, W, 1);         % Range [-1, 1)
-    Y_q     = to_fixed(fft(rx_q, params.N_fft, 1), W, 3);
-    H_q     = to_fixed(Y_q ./ X_q, W, 3);
-    rng_q   = to_fixed(ifft(H_q, params.N_fft, 1), W, 2);
-    RD_q    = to_fixed(fftshift(fft(rng_q, params.M, 2), 2) / params.M, W, 2);
+fprintf('\n=== FLOATING vs. FIXED POINT TARGETS (%d trials per SNR) ===\n', trials_fx);
+fprintf('%-10s %-12s %-12s %-20s %-20s %-10s\n', 'SNR (dB)', 'Found float', 'Found fixed', ...
+        'Max diff. R (cell)', 'Max diff. v (cell)', 'Overflows');
+for s = 1:length(SNR_fx)
+    n_found = [0 0];  max_diff = [0 0];  n_over = 0;
+    for t = 1:trials_fx
+        R_t = 7.5 + 22.5*rand;   v_t = 40*rand - 20;
+        X_t = (sign(randn(params.N_fft, params.M)) + 1j*sign(randn(params.N_fft, params.M))) / sqrt(2);
+        e_t = ifft(X_t .* exp(-1j*2*pi*k_fx*params.df*2*R_t/params.c), params.N_fft, 1) ...
+              .* exp(1j*2*pi*(2*v_t/params.lambda)*t_fx);
+        e_t = reshape(awgn(e_t(:), SNR_fx(s), 'measured'), size(e_t)) * input_scale;
 
-    % Compute SQNR (Signal-to-Quantization-Noise Ratio)
-    sig_power   = sum(abs(RD_ref(:)).^2);
-    noise_power = sum(abs(RD_ref(:) - RD_q(:)).^2);
-    sqnr_list(b) = 10 * log10(sig_power / noise_power);
-
-    if W == selected_bw
-        RD_sel_dB = 20 * log10(abs(RD_q) + eps);
-    end
-
-    % --- B. Communication Fixed-Point BER at 15 dB SNR ---
-    err_count = 0;
-    for frame = 1:num_frames
-        f_bits  = randi([0 1], total_bits, 1);
-        b_pairs = reshape(f_bits, 2, []).';
-        f_syms  = ((1 - 2*b_pairs(:,1)) + 1j*(1 - 2*b_pairs(:,2))) / sqrt(2);
-        f_X     = reshape(f_syms, params.N_fft, params.M);
-
-        t_no_cp = ifft(f_X, params.N_fft, 1);
-        t_cp    = [t_no_cp(end - params.N_cp + 1 : end, :); t_no_cp];
-        f_tx    = t_cp(:);
-
-        f_rx    = f_tx + comm_gain2 * [zeros(comm_delay, 1); f_tx(1 : end - comm_delay)];
-        f_noisy = awgn(f_rx, SNR_test, 'measured');
-        f_mat   = reshape(f_noisy, params.N_fft + params.N_cp, params.M);
-        f_ncp   = f_mat(params.N_cp + 1 : end, :);
-
-        % Quantize receiver signals
-        f_rx_q  = to_fixed(f_ncp, W, 1);
-        f_X_q   = to_fixed(f_X, W, 1);
-        f_Y_q   = to_fixed(fft(f_rx_q, params.N_fft, 1), W, 3);
-        f_H_q   = to_fixed(f_Y_q ./ f_X_q, W, 3);
-
-        f_H_est = zeros(params.N_fft, params.M);
-        for m = 1:params.M
-            f_H_est(:, m) = interp1(pilot_idx, f_H_q(pilot_idx, m), 1:params.N_fft, 'linear', 'extrap');
+        est   = nan(2, 2);                          % Rows: float, fixed; columns: R, v
+        fmts  = {[], fmt};
+        for m = 1:2
+            o = radar_chain(e_t, X_t, params, fmts{m});
+            [~, pk] = cfar_detect(o.RD_map, 4e-5, 8, 'OS');
+            [R_h, v_h] = interpolate_peaks(o.RD_map, pk, params);
+            hit = find(abs(R_h - R_t) <= params.dR & abs(v_h - v_t) <= params.dv, 1);
+            if ~isempty(hit)
+                est(m, :)  = [R_h(hit), v_h(hit)];
+                n_found(m) = n_found(m) + 1;
+            end
         end
-        f_H_est_q = to_fixed(f_H_est, W, 3);
-        f_Y_eq_q  = to_fixed(f_Y_q ./ f_H_est_q, W, 3);
-
-        rx_b_mat  = [real(f_Y_eq_q(:)) < 0, imag(f_Y_eq_q(:)) < 0].';
-        err_count = err_count + sum(f_bits ~= rx_b_mat(:));
+        n_over = n_over + sum(cell2mat(struct2cell(o.overflow)));
+        if ~any(isnan(est(:)))
+            max_diff = max(max_diff, abs(est(1, :) - est(2, :)) ./ [params.dR, params.dv]);
+        end
     end
-    ber_fxp(b) = err_count / (total_bits * num_frames);
+    fprintf('%-10d %-12d %-12d %-20.1e %-20.1e %-10d\n', SNR_fx(s), n_found(1), n_found(2), ...
+            max_diff(1), max_diff(2), n_over);
 end
 
-%% Export Reference Test Vectors (for Selected Bit-Width)
-[~, rx_int] = to_fixed(rx_radar_no_cp(:), selected_bw, 1);
-[~, X_int]  = to_fixed(X_grid(:), selected_bw, 1);
-[~, RD_int] = to_fixed(RD_ref(:), selected_bw, 2);
-
-writematrix([real(rx_int), imag(rx_int)], 'rx_input_fxp.txt', 'Delimiter', ' ');
-writematrix([real(X_int),  imag(X_int)],  'x_ref_fxp.txt',    'Delimiter', ' ');
-writematrix([real(RD_int), imag(RD_int)], 'rd_golden_fxp.txt','Delimiter', ' ');
-
-%%  Summary & Visualization
-idx_sel = find(bit_widths == selected_bw);
-fprintf('\n=== FIXED-POINT ANALYSIS SUMMARY ===\n');
-fprintf('Selected Bit-Width  : %d-bit\n', selected_bw);
-fprintf('Range-Doppler SQNR  : %.2f dB\n', sqnr_list(idx_sel));
-fprintf('Fixed-Point BER     : %.6f (Floating-Point: %.6f)\n', ber_fxp(idx_sel), ber_float);
-fprintf('Test Vectors Saved  : rx_input_fxp.txt, x_ref_fxp.txt, rd_golden_fxp.txt\n');
-
-range_axis = (0 : params.N_fft - 1) * params.dR;
-vel_axis   = (-params.M/2 : params.M/2 - 1) * params.dv;
-
-figure('Name', 'Fixed-Point Quantization Analysis', 'Position', [80, 80, 1100, 750]);
-
-% Plot 1: SQNR vs. Bit-Width
-subplot(2, 2, 1);
-plot(bit_widths, sqnr_list, 'bo-', 'LineWidth', 1.5, 'MarkerFaceColor', 'b');
-grid on; xticks(bit_widths);
-xlabel('Word Length (Bits)'); ylabel('SQNR (dB)');
-title('Range-Doppler Map SQNR vs. Bit-Width');
-
-% Plot 2: BER vs. Bit-Width at 15 dB SNR
-subplot(2, 2, 2);
-semilogy(bit_widths, ber_fxp, 'rs-', 'LineWidth', 1.5, 'MarkerFaceColor', 'r'); hold on;
-yline(1e-3, 'k--', 'BER = 10^{-3} Limit');
-yline(max(ber_float, 1e-6), 'b--', 'Floating-Point Ref');
-grid on; xticks(bit_widths); ylim([1e-5 1e-1]);
-xlabel('Word Length (Bits)'); ylabel('Bit Error Rate (BER)');
-title('Communication BER vs. Bit-Width (15 dB SNR)');
-
-% Plot 3: Floating-Point Range-Doppler Map
-subplot(2, 2, 3);
-imagesc(vel_axis, range_axis(1:9), RD_ref_dB(1:9, :));
-set(gca, 'YDir', 'normal'); colorbar; colormap('jet'); xlim([-150 150]);
-xlabel('Radial Velocity (m/s)'); ylabel('Range (m)');
-title('Floating-Point (Double) Range-Doppler Map');
-
-% Plot 4: Selected Fixed-Point Range-Doppler Map
-subplot(2, 2, 4);
-imagesc(vel_axis, range_axis(1:9), RD_sel_dB(1:9, :));
-set(gca, 'YDir', 'normal'); colorbar; colormap('jet'); xlim([-150 150]);
-xlabel('Radial Velocity (m/s)'); ylabel('Range (m)');
-title(sprintf('Fixed-Point (%d-Bit) Range-Doppler Map', selected_bw));
-
-%% Local Helper Function: Signed Fixed-Point Quantizer
-function [q_val, q_int] = to_fixed(x, total_bits, int_bits)
-    frac_bits = total_bits - int_bits;
-    scale     = 2^frac_bits;
-    max_int   =  2^(total_bits - 1) - 1;
-    min_int   = -2^(total_bits - 1);
-
-    % Quantize real and imaginary parts separately
-    re_int = min(max(round(real(x) * scale), min_int), max_int);
-    im_int = min(max(round(imag(x) * scale), min_int), max_int);
-
-    q_int = re_int + 1j * im_int;
-    q_val = q_int / scale;
+%% 4. Word-Length Sweep
+bits_list = 8:2:20;
+sq_sweep  = zeros(size(bits_list));
+for w = 1:length(bits_list)
+    z = radar_chain(x_in, X_grid, params, make_fmt(bits_in, bits_list(w)));
+    sq_sweep(w) = sqnr(ref.RD, z.RD);
 end
+
+figure('Name', 'Fixed-Point Analysis', 'Position', [120, 120, 700, 450]);
+plot(bits_list, sq_sweep, 'bo-', 'LineWidth', 1.5, 'MarkerFaceColor', 'b'); hold on;
+plot(bits_mid, sq_sweep(bits_list == bits_mid), 'rs', 'MarkerSize', 12, 'LineWidth', 2);
+plot(bits_list([1 end]), [40 40], 'r--', 'LineWidth', 1.2);
+grid on; xticks(bits_list);
+xlabel('Word Length After the Input (bits)'); ylabel('Range-Doppler Map SQNR (dB)');
+legend('Input: 16 bits', sprintf('Selected: %d bits', bits_mid), 'Limit: 40 dB', 'Location', 'southeast');
+title('Effect of the Word Length');
+
+%% 5. Communication: BER With the Quantized FFT Output
+rc_mat = reshape(rx_comm_stream, params.N_fft + params.N_cp, params.M);
+x_comm = rc_mat(params.N_cp + 1 : end, :) * input_scale;
+p_idx  = (1 : 8 : params.N_fft).';
+d_idx  = setdiff((1 : params.N_fft).', p_idx);
+n_err  = [0 0];
+for m = 1:2
+    fmts = {[], fmt};
+    o    = radar_chain(x_comm, X_grid, params, fmts{m});
+    H_p  = o.Y(p_idx, :) ./ X_grid(p_idx, :);
+    Z    = o.Y ./ interp1(p_idx, H_p, (1 : params.N_fft).', 'linear', 'extrap');
+    dI   = (real(Z(d_idx, :)) < 0) ~= (real(X_grid(d_idx, :)) < 0);
+    dQ   = (imag(Z(d_idx, :)) < 0) ~= (imag(X_grid(d_idx, :)) < 0);
+    n_err(m) = sum(dI(:)) + sum(dQ(:));
+end
+fprintf('\n=== COMMUNICATION (SNR = %d dB, %d data bits) ===\n', SNR_dB, 2*numel(dI));
+fprintf('Bit errors, floating point : %d\n', n_err(1));
+fprintf('Bit errors, fixed point    : %d\n', n_err(2));
+
+%% 6. Test Vectors for the Verilog Testbenches (integers, "I Q" per line)
+% x, X_ref, Y, H, Hw : 256 subcarriers/samples of symbol 1, then symbol 2, ...
+% range              : 16 range cells of symbol 1, then symbol 2, ...
+% RD                 : 128 velocity cells of range cell 1, then range cell 2, ...
+%                      (natural FFT order, not shifted)
+vec_dir = fullfile(fileparts(which('parameters')), 'test_vectors');
+if ~exist(vec_dir, 'dir'), mkdir(vec_dir); end
+vec = struct('x', fxp.int.x, 'X_ref', sign(real(X_grid)) + 1j*sign(imag(X_grid)), ...
+             'Y', fxp.int.Y, 'H', fxp.int.H, 'Hw', fxp.int.Hw, ...
+             'range', fxp.int.range, 'RD', fxp.int.RD.');
+names = fieldnames(vec);
+for s = 1:length(names)
+    v   = vec.(names{s});
+    fid = fopen(fullfile(vec_dir, [names{s} '.txt']), 'w');
+    fprintf(fid, '%d %d\n', [real(v(:)), imag(v(:))].');
+    fclose(fid);
+end
+fprintf('\nTest vectors saved in: %s\n', vec_dir);

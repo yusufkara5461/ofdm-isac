@@ -1,5 +1,5 @@
-
 parameters;
+rng(1);   % Fixed seed: same bits and noise in every run
 
 %% Bit Generation & QPSK Mapping
 bits_per_sym = log2(params.mod_ord);

@@ -1,51 +1,57 @@
-
 channel;
 
-%% Serial-to-Parallel & Remove Cyclic Prefix (CP)
+%% ===================== RADAR BRANCH (uses the echo) =====================
+% Serial-to-parallel and CP removal
 rx_mat   = reshape(rx_stream, params.N_fft + params.N_cp, params.M);
-rx_no_cp = rx_mat(params.N_cp + 1 : end, :); % CP-removed time-domain matrix
+rx_no_cp = rx_mat(params.N_cp + 1 : end, :);
 
-%% FFT Demodulation 
+% FFT demodulation
 Y_grid = fft(rx_no_cp, params.N_fft, 1);
 
-%% Remove Transmitted Symbols (Element-Wise Division)
-% Dividing Y_grid by known X_grid removes random data modulation
+% The radar knows X, so Y / X removes the data and leaves the channel H
 H_grid = Y_grid ./ X_grid;
 
-%% 2D-FFT Range-Doppler Map
-range_prof = ifft(H_grid, params.N_fft, 1);             % IDFT along rows -> Range
-RD_map     = fftshift(fft(range_prof, params.M, 2), 2); % DFT along columns -> Velocity
+% Range-Doppler map
+range_prof = ifft(H_grid, params.N_fft, 1);             % IFFT inside each column -> range
+RD_map     = fftshift(fft(range_prof, params.M, 2), 2); % FFT inside each row     -> velocity
 RD_mag_dB  = 20 * log10(abs(RD_map) + eps);
 
-%% Channel Equalization & QPSK Demapping
-% Estimate channel per symbol using pilot subcarriers 
-pilot_idx = 1 : 8 : params.N_fft;
-H_est     = zeros(params.N_fft, params.M);
+%% ============= COMMUNICATION BRANCH (uses the user's signal) =============
+% Serial-to-parallel, CP removal and FFT
+rxc_mat   = reshape(rx_comm_stream, params.N_fft + params.N_cp, params.M);
+rxc_no_cp = rxc_mat(params.N_cp + 1 : end, :);
+Y_comm    = fft(rxc_no_cp, params.N_fft, 1);
 
-for m = 1:params.M
-    H_est(:, m) = interp1(pilot_idx, H_grid(pilot_idx, m), 1:params.N_fft, 'linear', 'extrap');
-end
+% The user knows X only on the pilot subcarriers
+pilot_idx = (1 : 8 : params.N_fft).';
+data_idx  = setdiff((1 : params.N_fft).', pilot_idx);
 
-Y_eq = Y_grid ./ H_est; % Equalized QPSK symbols
+% Channel estimate on the pilots, then interpolation to all subcarriers
+H_pilot = Y_comm(pilot_idx, :) ./ X_grid(pilot_idx, :);
+H_est   = interp1(pilot_idx, H_pilot, (1 : params.N_fft).', 'linear', 'extrap');
 
-% Demap complex symbols back to bits (Real > 0 -> 0, Real < 0 -> 1)
-rx_syms_vec = Y_eq(:);
-rx_I_bits   = real(rx_syms_vec) < 0;
-rx_Q_bits   = imag(rx_syms_vec) < 0;
+% Equalization: Y / H gives the transmitted symbols
+Y_eq = Y_comm ./ H_est;
 
-rx_bits_mat = [rx_I_bits, rx_Q_bits].';
-rx_bits     = rx_bits_mat(:);
+% QPSK demapping (positive -> 0, negative -> 1)
+rx_bits_mat = [real(Y_eq(:)) < 0, imag(Y_eq(:)) < 0].';
 
-num_errors = sum(tx_bits ~= rx_bits);
-ber        = num_errors / length(tx_bits);
+% BER is counted on DATA subcarriers only (pilots never produce errors)
+tx_bits_3d = reshape(tx_bits,     2, params.N_fft, params.M);
+rx_bits_3d = reshape(rx_bits_mat, 2, params.N_fft, params.M);
+bit_errors = tx_bits_3d(:, data_idx, :) ~= rx_bits_3d(:, data_idx, :);
+
+num_errors = sum(bit_errors(:));
+num_bits   = numel(bit_errors);
+ber        = num_errors / num_bits;
 
 %% Summary & Visualization
 range_axis = (0 : params.N_fft - 1) * params.dR;
 vel_axis   = (-params.M/2 : params.M/2 - 1) * params.dv;
 
 fprintf('\n=== RECEIVER & ISAC SUMMARY ===\n');
-fprintf('Bit Errors       : %d / %d\n', num_errors, length(tx_bits));
-fprintf('Measured BER     : %.5f (Target: < 0.001 at 15 dB)\n', ber);
+fprintf('Bit Errors       : %d / %d (data subcarriers only)\n', num_errors, num_bits);
+fprintf('Measured BER     : %.6f (Target: < 0.001 at 15 dB)\n', ber);
 
 figure('Name', 'OFDM-ISAC Receiver Outputs', 'Position', [100, 100, 1050, 420]);
 
@@ -54,14 +60,14 @@ subplot(1, 2, 1);
 imagesc(vel_axis, range_axis(1:9), RD_mag_dB(1:9, :));
 set(gca, 'YDir', 'normal');
 colorbar; colormap('jet');
-xlim([-150 150]);
 xlabel('Radial Velocity (m/s)');
 ylabel('Range (m)');
 title('2D-FFT Range-Doppler Map');
 
-% Plot 2: Equalized QPSK Constellation
+% Plot 2: Equalized QPSK Constellation (data subcarriers)
+eq_data = Y_eq(data_idx, :);
 subplot(1, 2, 2);
-plot(real(rx_syms_vec(1:2000)), imag(rx_syms_vec(1:2000)), 'b.');
+plot(real(eq_data(1:2000)), imag(eq_data(1:2000)), 'b.');
 grid on; axis equal; xlim([-1.5 1.5]); ylim([-1.5 1.5]);
 xlabel('In-Phase (I)'); ylabel('Quadrature (Q)');
-title(sprintf('Equalized QPSK (BER = %.4f)', ber));
+title(sprintf('Equalized QPSK (BER = %.6f)', ber));
