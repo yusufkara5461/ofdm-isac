@@ -6,7 +6,7 @@ if ~exist('rx_stream', 'var')
 end
 
 %% 1. Word Lengths (change them here if the FPGA resources require it)
-input_scale = 1/8;                    % Applied on the PC, avoids overflow down to -28 dB
+input_scale = 1/8;                    % Applied on the PC, overflow is very rare down to -28 dB
 bits_in     = 16;                     % Input word length
 bits_mid    = 18;                     % Word length of all later stages
 make_fmt = @(b_in, b) struct( ...     % [word length, ruler limit]
@@ -132,3 +132,31 @@ for s = 1:length(names)
     fclose(fid);
 end
 fprintf('\nTest vectors saved in: %s\n', vec_dir);
+
+%% 7. Largest Value at Each Stage (basis of the input scaling and the ranges)
+snr_lv    = [15, 0, -20, -24, -28];   % SNR values to test (dB)
+trials_lv = 100;                      % Trials per SNR, two random targets
+rng(2);
+
+fprintf('\n=== LARGEST VALUES (%d trials per SNR, two targets) ===\n', trials_lv);
+fprintf('%-10s %-10s %-10s %-10s %-10s %-10s %-10s %-10s\n', 'SNR (dB)', 'Input', ...
+        'Input/4', 'Input/8', 'FFT out', 'H', 'Range', 'Doppler');
+peak_of = @(z) max(abs([real(z(:)); imag(z(:))]));
+for s = 1:length(snr_lv)
+    top = zeros(1, 5);                % Input, Y, H, range, RD
+    for t = 1:trials_lv
+        X_t = (sign(randn(params.N_fft, params.M)) + 1j*sign(randn(params.N_fft, params.M))) / sqrt(2);
+        e_t = zeros(params.N_fft, params.M);
+        for g = [1, 0.7]              % Reflection gains of the two targets
+            R_t = 7.5 + 22.5*rand;   v_t = 40*rand - 20;
+            e_t = e_t + g * exp(1j*2*pi*rand) ...
+                  * ifft(X_t .* exp(-1j*2*pi*k_fx*params.df*2*R_t/params.c), params.N_fft, 1) ...
+                  .* exp(1j*2*pi*(2*v_t/params.lambda)*t_fx);
+        end
+        e_t = reshape(awgn(e_t(:), snr_lv(s), 'measured'), size(e_t));
+        o   = radar_chain(e_t * input_scale, X_t, params, []);
+        top = max(top, [peak_of(e_t), peak_of(o.Y), peak_of(o.H), peak_of(o.range), peak_of(o.RD)]);
+    end
+    fprintf('%-10d %-10.2f %-10.2f %-10.2f %-10.2f %-10.2f %-10.3f %-10.4f\n', ...
+            snr_lv(s), top(1), top(1)/4, top(1)/8, top(2), top(3), top(4), top(5));
+end
