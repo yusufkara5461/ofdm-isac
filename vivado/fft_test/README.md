@@ -47,6 +47,6 @@ Unscaled başlangıç tasarımı aritmetik büyümeyi çıkış genişliğinde t
 
 ## Doğrulama durumu
 
-Hazır giriş dosyalarının sayısı, boyutu ve temsil aralığı kontrol edildi. MATLAB bu ajan oturumunda açılışta File system inconsistency hatası verdi. Vivado 2023.1 ile proje ve FFT IP üretildi, 32 bit giriş ve 64 bit çıkış portları doğrulandı. SystemVerilog testbench xvlog ile başarıyla derlendi. Simülasyon başlatılırken Vivado compile.bat yolundan Documents/AppData bölümlerini çıkardığı için dosya oluşturma hatası oluştu; geçici klasörde deneme de aynı soruna takıldı. Bu nedenle IP simülasyonu ve sayısal PASS henüz doğrulanmadı. Kullanıcının normal Vivado oturumunda yukarıdaki testler tamamlanmalıdır.
+Yusuf, Vivado 2023.1 ve MATLAB'da 8, 10, 12 ve 16 bit adaylarını test etti. 10, 12 ve 16 bit adayları, aynı nicemlenmiş girişin FFT referansına göre 40 dB SQNR sınırını yedi senaryoda da geçti. Bu ölçüm FFT aritmetiğinin ek hatasını içeriyor. Giriş nicemlemesi de hesaba katıldığında 10 bit OFDM girdisi için toplam SQNR'nin yaklaşık 37 dB olduğu proje logunda bildirildi. Sentez kaynakları ve FFT hassasiyeti birlikte değerlendirilerek ilk FFT için 16 bit giriş seçildi. Fiziksel FPGA kartı üzerinde doğrulama ve FFT zamanlama testi henüz yapılmadı. Ölçümler ve kararın gerekçesi [Form 4 FFT raporunda](../../docs/form4/2026-12-13-fft-bit-genisligi.md) yer alıyor.
 
 Kaynak: AMD PG109 https://docs.amd.com/r/en-US/pg109-xfft/Information-Tabs ve https://docs.amd.com/r/en-US/pg109-xfft/FFTs-with-Fixed-Point-Interface
